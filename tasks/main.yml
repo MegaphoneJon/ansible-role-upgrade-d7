@@ -7,18 +7,13 @@
   register: _up_marker
   tags: always
 
+# Dev sites are group-writable (see site-permissions), so files a
+# developer created stay writable for the upgrade, which runs as PHP.
 - name: Ensure file owner/perms are correct
-  file:
-    path: "{{ webroot }}"
-    state: directory
-    mode: ug+rw
-    owner: "{{ run_as_user }}"
-    group: "{{ run_as_user }}"
-    recurse: yes
-  become: yes
-  # With a deploy user, site-permissions sets ownership; a recursive
-  # chown to run_as_user would hand the code back to PHP.
-  when: deploy_user == run_as_user
+  ansible.builtin.include_role:
+    name: site-permissions
+    apply:
+      become: true
 
 - name: git pull
   git:
@@ -26,7 +21,7 @@
     dest: "{{ gitroot }}"
     track_submodules: no
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   when: cms == 'Drupal' and contract_type is search("Drupal Maintenance")
 
 - name: Get current git commit hash
@@ -37,7 +32,7 @@
   changed_when: FALSE
   when: cms == 'Drupal' and contract_type is search("Drupal Maintenance")
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
 
 - name: Get latest update status
   command: "drush8 -y --root={{ webroot }} pm-refresh"
@@ -58,7 +53,7 @@
   command: "drush8 -y --root={{ webroot }} up drupal"
   when: cms == 'Drupal' and contract_type is search("Drupal Maintenance") and core_needs_update.stdout != ''
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
 
 - name: Get new core version
   command: "drush8 -y --root={{ webroot }} status --fields=drupal-version --field-labels=0"
@@ -76,7 +71,7 @@
     - CHANGELOG.txt
     - MAINTAINERS.txt
   when: cms == 'Drupal' and contract_type is search("Drupal Maintenance")
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
 
 - name: Restore the .gitignore and .htaccess from the repo
   command: "git checkout .gitignore .htaccess"
@@ -85,7 +80,7 @@
   changed_when: gitignore.stderr != 'Updated 0 paths from the index'
   failed_when: gitignore.stdout != '' and not gitignore.stderr is search("did not match any file")
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   register: gitignore
   when: cms == 'Drupal' and contract_type is search("Drupal Maintenance")
 
@@ -94,7 +89,7 @@
   args:
     chdir: "{{ webroot }}"
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   register: add_result
   changed_when: add_result.stdout != ''
   failed_when: add_result.stderr != ''
@@ -102,11 +97,12 @@
 
 - name: git commit core
   command: "git commit -m 'Drupal core upgrade: version {{ drupal_version.stdout }}'"
+  environment: "{{ upgrade_git_env }}"
   args:
     chdir: "{{ webroot }}"
   register: commit_result
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   changed_when: commit_result.rc == 0
   failed_when: not(commit_result.rc == 0 or 'nothing to commit, working tree clean' in commit_result.stdout_lines)
   when: cms == 'Drupal' and contract_type is search("Drupal Maintenance") and core_needs_update.stdout != ''
@@ -146,7 +142,7 @@
     chdir: "{{ webroot }}"
   register: push_result_addl
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   when: git_repo_push_url is not search("https://")
   changed_when: push_result_addl.rc == 0 and push_result_addl.stderr != 'Everything up-to-date'
   failed_when: not(push_result_addl.rc == 0)
@@ -155,7 +151,7 @@
 #   command: "drush8 -y --root={{ webroot }} pm-releasenotes {{ available_updates.stdout_lines | join(' ') }}"
 #   when: cms == 'Drupal' and contract_type is search("Drupal Maintenance")
 #   become: yes
-#   become_user: "{{ deploy_user }}"
+#   become_user: "{{ run_as_user }}"
 
 - name: Get git changelog
   command: "git log --oneline {{ latest_commit.stdout }}..HEAD"
@@ -163,7 +159,7 @@
     chdir: "{{ webroot }}"
   register: changelog
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   changed_when: FALSE
   when: latest_commit.stdout is defined
 
